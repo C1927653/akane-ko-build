@@ -29,8 +29,6 @@ long akane_memory_protect_handle(unsigned long arg);
 
 /* Accessors for akane_maps.c; struct am_handle stays opaque here. */
 struct am_handle;
-bool akane_memory_range_has_hidden(struct mm_struct *mm,
-				   unsigned long start, unsigned long end);
 struct am_handle *akane_memory_find_handle(struct mm_struct *mm,
 					   unsigned long addr);
 int akane_memory_handle_set_name(struct am_handle *h,
@@ -50,14 +48,8 @@ void akane_mask_unregister(void *spec);
 
 struct vm_area_struct;
 bool akane_mask_vma_hidden_from_memory(struct vm_area_struct *vma);
-bool akane_mask_range_hidden_from_memory(struct mm_struct *mm,
-					 unsigned long start, unsigned long end);
 bool akane_mask_addr_hidden_from_memory(struct mm_struct *mm,
 					unsigned long addr);
-
-/* akane_sysctl.c */
-int akane_sysctl_init(void);
-void akane_sysctl_exit(void);
 
 /* akane_hide.c */
 int akane_hide_init(void);

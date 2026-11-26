@@ -13,110 +13,19 @@
 #include <linux/uidgid.h>
 #include <linux/miscdevice.h>
 #include <linux/kprobes.h>
-#include <linux/version.h>
-#include <linux/string.h>
 
 #include "akane.h"
-
-/*
- * Symbol resolution for the non-exported names akane needs.
- *
- * Two independent obstacles, both observed on a Xiaomi ishtar running
- * android13-5.15 (GKI, LTO at -O2):
- *
- * 1. kallsyms_lookup_name() is not exported, so the usual workaround is to
- *    register a throwaway kprobe and read back kp.addr. That only works for
- *    *function* symbols: check_kprobe_address_safe() rejects any address
- *    outside core_kernel_text(), so a bss symbol like tainted_mask always
- *    fails regardless of how it is named.
- *
- * 2. LTO renames file-scope statics. kernel/panic.c's tainted_mask appears in
- *    kallsyms as "tainted_mask.llvm.17096749513919888361".
- *
- * So the lookup is: kprobe first (fast, covers functions), then a full kallsyms
- * walk for an exact match (covers data), then the same walk accepting a
- * ".llvm." suffix. Only ".llvm." is accepted -- suffixes like ".cfi_jt",
- * ".isra.0" or ".constprop.0" name a *different* object (a jump table, a
- * specialised clone) and returning one would silently corrupt the caller.
- */
-struct akane_ksym_walk {
-	const char   *want;
-	bool          allow_llvm;
-	unsigned long addr;
-};
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-/* 6.4 dropped the `struct module *` argument. */
-static int akane_ksym_cb(void *data, const char *name, unsigned long addr)
-#else
-static int akane_ksym_cb(void *data, const char *name, struct module *mod,
-			 unsigned long addr)
-#endif
-{
-	struct akane_ksym_walk *w = data;
-	size_t n = strlen(w->want);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
-	(void)mod;
-#endif
-	if (strncmp(name, w->want, n) != 0)
-		return 0;
-
-	if (name[n] != '\0') {
-		if (!w->allow_llvm)
-			return 0;
-		if (strncmp(name + n, ".llvm.", 6) != 0)
-			return 0;
-	}
-
-	w->addr = addr;
-	return 1;   /* non-zero stops the walk */
-}
-
-/* Resolve kallsyms_on_each_symbol, then walk. Returns 0 if unavailable. */
-static unsigned long akane_walk_kallsyms(const char *name, bool allow_llvm)
-{
-	struct akane_ksym_walk w = { .want = name, .allow_llvm = allow_llvm, .addr = 0 };
-	struct kprobe kp = { .symbol_name = "kallsyms_on_each_symbol" };
-	unsigned long addr;
-
-	if (register_kprobe(&kp) < 0)
-		return 0;
-	addr = (unsigned long)kp.addr;
-	unregister_kprobe(&kp);
-	if (!addr)
-		return 0;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	((int (*)(int (*)(void *, const char *, unsigned long), void *))addr)
-		(akane_ksym_cb, &w);
-#else
-	((int (*)(int (*)(void *, const char *, struct module *, unsigned long),
-		  void *))addr)(akane_ksym_cb, &w);
-#endif
-	return w.addr;
-}
 
 unsigned long akane_kallsyms_lookup(const char *name)
 {
 	struct kprobe kp = { .symbol_name = name };
 	unsigned long addr;
 
-	/* Fast path. Functions only; data symbols fail and fall through. */
-	if (register_kprobe(&kp) >= 0) {
-		addr = (unsigned long)kp.addr;
-		unregister_kprobe(&kp);
-		if (addr)
-			return addr;
-	}
-
-	/* Data symbols, and anything the kprobe path could not place. */
-	addr = akane_walk_kallsyms(name, false);
-	if (addr)
-		return addr;
-
-	/* Compiler-renamed statics. */
-	return akane_walk_kallsyms(name, true);
+	if (register_kprobe(&kp) < 0)
+		return 0;
+	addr = (unsigned long)kp.addr;
+	unregister_kprobe(&kp);
+	return addr;
 }
 
 unsigned long akane_prot_to_vm(unsigned int prot)
@@ -238,9 +147,6 @@ static int __init akane_init(void)
 	if (ret)
 		goto err_hide;
 
-	/* Best-effort: a failed resolve just means the leak stays visible. */
-	akane_sysctl_init();
-
 	ret = misc_register(&akane_dev);
 	if (ret)
 		goto err_misc;
@@ -262,7 +168,6 @@ err_maps:
 static void __exit akane_exit(void)
 {
 	misc_deregister(&akane_dev);
-	akane_sysctl_exit();
 	akane_hide_exit();
 	akane_task_work_exit();
 	akane_maps_exit();

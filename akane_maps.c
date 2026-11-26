@@ -121,21 +121,6 @@ bool akane_mask_addr_hidden_from_memory(struct mm_struct *mm,
 }
 
 /*
- * Interval test for [start, end). Used by the kretprobe entry handlers, which
- * run in atomic context and get their bounds from userspace, so this must be
- * O(handles) with no page walk -- see the comment in range_hits_hidden().
- *
- * Note this deliberately does NOT call akane_memory_find_handle() in a loop:
- * that function takes am_detached_lock (a mutex) on the slow path, and a mutex
- * in atomic context is a scheduling-while-atomic bug.
- */
-bool akane_mask_range_hidden_from_memory(struct mm_struct *mm,
-					unsigned long start, unsigned long end)
-{
-	return akane_memory_range_has_hidden(mm, start, end);
-}
-
-/*
  * Per-mm process flags. The mm is stored raw (no mmgrab); a stale entry from
  * a dead mm is harmless since lookup compares pointers. Module exit reclaims it.
  */

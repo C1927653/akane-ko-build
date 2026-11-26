@@ -721,39 +721,19 @@ static void hide_net_exit(void)
  * introspection, both cross-process and from inside the target.
  */
 
-/*
- * True if [start, start+len) overlaps a hidden akane allocation.
- *
- * Callers run from kretprobe entry handlers -- atomic context -- with `start`
- * and `len` taken straight from userspace registers. The first version of this
- * loop was fatal:
- *
- *     for (addr = start & PAGE_MASK; addr < start + len; addr += PAGE_SIZE)
- *
- * `start + len` wraps. mincore(0, ~0UL) -- which ART issues during GC -- makes
- * the bound ~0UL, so the loop needs 2^52 iterations with mask_lock taken on
- * each one, inside atomic context. The CPU never returns, the machine freezes,
- * and dmesg ends mid-line because even the watchdog cannot print. That is
- * exactly the "won't boot, no panic" signature.
- *
- * Fix: never walk page by page. Ask the registry for the hidden intervals
- * directly and test for interval overlap -- O(number of handles), bounded by
- * how many allocations we actually made, and immune to what the caller passes.
- */
+/* True if any page in [start, start+len) lands in a hidden akane allocation. */
 static bool range_hits_hidden(struct mm_struct *mm,
 			      unsigned long start, unsigned long len)
 {
-	unsigned long end;
+	unsigned long addr;
 
 	if (!mm || !len)
 		return false;
-
-	/* A range that wraps the address space cannot overlap anything sane. */
-	if (start + len < start)
-		return false;
-	end = start + len;
-
-	return akane_mask_range_hidden_from_memory(mm, start, end);
+	for (addr = start & PAGE_MASK; addr < start + len; addr += PAGE_SIZE) {
+		if (akane_mask_addr_hidden_from_memory(mm, addr))
+			return true;
+	}
+	return false;
 }
 
 /*
@@ -833,10 +813,7 @@ static bool pvr_iovs_hidden(pid_t target_pid,
 			break;
 		}
 	}
-	/* We are in a kretprobe entry handler: atomic context, no sleeping. mmput()
-	 * may call __mmput() and sleep if we held the last reference, so hand the
-	 * drop to a workqueue instead. */
-	mmput_async(mm);
+	mmput(mm);
 	return hit;
 }
 

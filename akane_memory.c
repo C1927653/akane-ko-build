@@ -642,35 +642,6 @@ struct am_handle *akane_memory_find_handle(struct mm_struct *target_mm,
 	return NULL;
 }
 
-/*
- * Interval test: does [start, end) overlap any live handle owned by mm?
- *
- * Runs from kretprobe entry handlers (atomic context, no sleeping allowed), so
- * it must not touch am_detached_lock -- that is a mutex. The xarray itself is
- * RCU-protected for readers, which is what xa_for_each gives us.
- *
- * O(number of handles), and the handle count is bounded by how many
- * allocations the controller made, so this is safe regardless of what range
- * userspace asks about.
- */
-bool akane_memory_range_has_hidden(struct mm_struct *target_mm,
-				   unsigned long start, unsigned long end)
-{
-	struct am_handle *h;
-	unsigned long index;
-
-	if (!target_mm || end <= start)
-		return false;
-
-	xa_for_each(&am_handles, index, h) {
-		if (h->mm != target_mm)
-			continue;
-		if (start < h->addr + h->size && h->addr < end)
-			return true;
-	}
-	return false;
-}
-
 int akane_memory_handle_set_name(struct am_handle *h,
 				 const char __user *user_name, u32 len)
 {
