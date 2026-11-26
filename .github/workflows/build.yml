@@ -1,0 +1,35 @@
+name: build-akane-ko
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kernel: android12-5.10
+          - kernel: android13-5.10
+          - kernel: android13-5.15
+          - kernel: android14-5.15
+          - kernel: android14-6.1
+          - kernel: android15-6.6
+          - kernel: android16-6.12
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kernel }}-20260828
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: |
+          set -e
+          mkdir -p build && cd build
+          ln -sf ../*.c ../*.h ../Kbuild .
+          make -C $KDIR M=$PWD modules -j$(nproc)
+          ls -la akane.ko
+      - uses: actions/upload-artifact@v4
+        with:
+          name: akane-${{ matrix.kernel }}
+          path: build/akane.ko
